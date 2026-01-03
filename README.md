@@ -106,7 +106,10 @@ http://localhost:5173
 
 🌐 Live Demo
 
-🚧 Live demo will be deployed on Vercel
+🚧 Live demo is deployed on Vercel
+## 🚀 Live Demo
+https://quiz-creation-platform-h4o0tzsvf-rahul-hgs-projects.vercel.app
+
 
 🔐 Authentication Flow
 
