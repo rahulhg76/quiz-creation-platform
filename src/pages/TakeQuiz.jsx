@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "../supabase";
 
+const QUESTION_TIME = 30; // ⏱ 30 seconds per question
+
 export default function TakeQuiz() {
   const { id } = useParams(); // quiz_id
   const navigate = useNavigate();
@@ -10,7 +12,9 @@ export default function TakeQuiz() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedIndex, setSelectedIndex] = useState(null);
   const [score, setScore] = useState(0);
+  const [timeLeft, setTimeLeft] = useState(QUESTION_TIME);
   const [loading, setLoading] = useState(true);
+  const [finished, setFinished] = useState(false);
 
   /* ======================
      LOAD QUESTIONS
@@ -29,15 +33,15 @@ export default function TakeQuiz() {
         console.error("❌ Load error:", error);
         setQuestions([]);
       } else {
-        const normalized = (data || []).map((q) => ({
-          id: q.id,
-          question: q.question || "",
-          options: Array.isArray(q.options) ? q.options : [],
-          correct_index:
-            typeof q.correct_index === "number" ? q.correct_index : -1,
-        }));
-
-        setQuestions(normalized);
+        setQuestions(
+          (data || []).map((q) => ({
+            id: q.id,
+            question: q.question || "",
+            options: Array.isArray(q.options) ? q.options : [],
+            correct_index:
+              typeof q.correct_index === "number" ? q.correct_index : -1,
+          }))
+        );
       }
 
       setLoading(false);
@@ -47,10 +51,36 @@ export default function TakeQuiz() {
   }, [id]);
 
   /* ======================
+     TIMER (PER QUESTION)
+  ====================== */
+  useEffect(() => {
+    if (loading || finished) return;
+
+    if (timeLeft === 0) {
+      handleTimeout();
+      return;
+    }
+
+    const timer = setInterval(() => {
+      setTimeLeft((prev) => prev - 1);
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [timeLeft, loading, finished]);
+
+  /* ======================
+     TIMEOUT HANDLER
+  ====================== */
+  const handleTimeout = () => {
+    // treat unanswered as wrong
+    goToNextQuestion(score);
+  };
+
+  /* ======================
      NEXT / SUBMIT ANSWER
   ====================== */
-  const handleNext = async () => {
-    if (selectedIndex === null) return;
+  const handleNext = () => {
+    if (selectedIndex === null || finished) return;
 
     let newScore = score;
 
@@ -58,35 +88,47 @@ export default function TakeQuiz() {
       newScore += 1;
     }
 
-    setScore(newScore);
-    setSelectedIndex(null);
+    goToNextQuestion(newScore);
+  };
 
-    // NEXT QUESTION
+  const goToNextQuestion = async (updatedScore) => {
+    setScore(updatedScore);
+    setSelectedIndex(null);
+    setTimeLeft(QUESTION_TIME); // 🔄 reset timer
+
     if (currentIndex + 1 < questions.length) {
       setCurrentIndex((prev) => prev + 1);
     } else {
-      // QUIZ FINISHED → SAVE RESULT
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      finishQuiz(updatedScore);
+    }
+  };
 
-      if (user) {
-        await supabase.from("quiz_attempts").insert({
-          user_id: user.id,
-          quiz_id: id,
-          score: newScore,
-          total: questions.length,
-        });
-      }
+  /* ======================
+     FINISH QUIZ
+  ====================== */
+  const finishQuiz = async (finalScore) => {
+    if (finished) return;
+    setFinished(true);
 
-      // RESULT PAGE
-      navigate("/result", {
-        state: {
-          score: newScore,
-          total: questions.length,
-        },
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (user) {
+      await supabase.from("quiz_attempts").insert({
+        user_id: user.id,
+        quiz_id: id,
+        score: finalScore,
+        total: questions.length,
       });
     }
+
+    navigate("/result", {
+      state: {
+        score: finalScore,
+        total: questions.length,
+      },
+    });
   };
 
   /* ======================
@@ -115,9 +157,13 @@ export default function TakeQuiz() {
 
   return (
     <div className="container">
-      {/* PROGRESS */}
+      {/* HEADER */}
       <p className="muted">
         Question {currentIndex + 1} of {questions.length}
+      </p>
+
+      <p className="muted">
+        ⏱ Time Left: {timeLeft}s
       </p>
 
       {/* QUESTION */}
@@ -127,6 +173,7 @@ export default function TakeQuiz() {
       {q.options.map((opt, idx) => (
         <button
           key={idx}
+          disabled={finished}
           onClick={() => setSelectedIndex(idx)}
           style={{
             display: "block",
@@ -135,7 +182,7 @@ export default function TakeQuiz() {
             padding: "12px 16px",
             borderRadius: 10,
             border: "none",
-            cursor: "pointer",
+            cursor: finished ? "not-allowed" : "pointer",
             textAlign: "left",
             background:
               selectedIndex === idx ? "#3a7ca5" : "#e2e8f0",
@@ -148,13 +195,13 @@ export default function TakeQuiz() {
         </button>
       ))}
 
-      {/* ACTION BUTTON */}
+      {/* ACTION */}
       <button
         onClick={handleNext}
-        disabled={selectedIndex === null}
+        disabled={selectedIndex === null || finished}
         style={{
           marginTop: 20,
-          opacity: selectedIndex === null ? 0.6 : 1,
+          opacity: selectedIndex === null || finished ? 0.6 : 1,
         }}
       >
         {currentIndex + 1 === questions.length
